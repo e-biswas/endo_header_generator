@@ -22,7 +22,9 @@ import textwrap
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+import logging
+
+from typing import Any
 
 from PIL import Image
 
@@ -85,18 +87,18 @@ def slugify(value: str) -> str:
     return value[:80] or "untitled"
 
 
-def load_titles(path: Path) -> List[str]:
+def load_titles(path: Path) -> list[str]:
     titles = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if not titles:
         raise ValueError("No titles found in the input file.")
     return titles
 
 
-def load_brand_config(path: Path) -> Dict:
+def load_brand_config(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def detect_category(title: str, client: Optional[Any] = None) -> tuple[str, str]:
+def detect_category(title: str, client: Any = None) -> tuple[str, str]:
     """Classify a blog title into a visual category using the LLM.
 
     Falls back to the 'general' category if the API is unavailable or
@@ -124,11 +126,11 @@ def detect_category(title: str, client: Optional[Any] = None) -> tuple[str, str]
         visual_angle = data.get("visual_angle") or CATEGORIES[category]
         return category, visual_angle
     except Exception as exc:
-        print(f"[detect_category] warning: classification failed ({exc}), falling back to 'general'", flush=True)
+        logging.warning("classification failed (%s), falling back to 'general'", exc)
         return "general", CATEGORIES["general"]
 
 
-def build_prompt(title: str, brand: Dict, client: Optional[Any] = None) -> PromptBundle:
+def build_prompt(title: str, brand: dict, client: Any = None) -> PromptBundle:
     slug = slugify(title)
     category, visual_angle = detect_category(title, client)
 
@@ -198,7 +200,7 @@ def generate_with_openai(bundle: PromptBundle, out_path: Path, client: Any, mode
     save_b64_image(item.b64_json, out_path)
 
 
-def create_contact_sheet(image_paths: List[Path], out_path: Path, thumb_size=(480, 320), columns: int = 2) -> None:
+def create_contact_sheet(image_paths: list[Path], out_path: Path, thumb_size=(480, 320), columns: int = 2) -> None:
     if not image_paths:
         return
 
@@ -224,6 +226,7 @@ def create_contact_sheet(image_paths: List[Path], out_path: Path, thumb_size=(48
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description="Generate brand-consistent header images for blog titles.")
     parser.add_argument("--titles", type=Path, required=True, help="Path to newline-separated blog titles")
     parser.add_argument("--out", type=Path, default=Path("output"), help="Output directory")
@@ -249,12 +252,12 @@ def main() -> None:
         raise RuntimeError("OPENAI_API_KEY is missing. Put it in your environment or .env file.")
     openai_client = OpenAI(api_key=api_key)
 
-    bundles: List[PromptBundle] = [build_prompt(title, brand, openai_client) for title in titles]
-    image_paths: List[Path] = []
+    bundles: list[PromptBundle] = [build_prompt(title, brand, openai_client) for title in titles]
+    image_paths: list[Path] = []
 
     for idx, bundle in enumerate(bundles, start=1):
         out_path = args.out / bundle.filename
-        print(f"[{idx}/{len(bundles)}] {bundle.title} -> {out_path.name}")
+        logging.info("[%d/%d] %s -> %s", idx, len(bundles), bundle.title, out_path.name)
 
         generate_with_openai(bundle, out_path, openai_client, args.model, args.size, args.quality, args.format)
 
@@ -273,7 +276,7 @@ def main() -> None:
 
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     create_contact_sheet(image_paths, args.out / "contact_sheet.jpg")
-    print(f"Done. Manifest: {args.out / 'manifest.json'}")
+    logging.info("Done. Manifest: %s", args.out / "manifest.json")
 
 
 if __name__ == "__main__":
