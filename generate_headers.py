@@ -204,7 +204,7 @@ def create_contact_sheet(image_paths: list[Path], out_path: Path, thumb_size=(48
     if not image_paths:
         return
 
-    thumbs: List[Image.Image] = []
+    thumbs: list[Image.Image] = []
     for path in image_paths:
         img = Image.open(path).convert("RGB")
         img.thumbnail(thumb_size)
@@ -225,42 +225,91 @@ def create_contact_sheet(image_paths: list[Path], out_path: Path, thumb_size=(48
     sheet.save(out_path)
 
 
+def _write_placeholder(path: Path) -> None:
+    """Write a plain grey PNG (mock mode — no API call)."""
+    Image.new("RGB", (1536, 1024), color=(210, 210, 210)).save(path)
+
+
+def _patch_manifest(out_dir: Path, bundle: PromptBundle) -> None:
+    """Replace or append a single item in the on-disk manifest by slug."""
+    manifest_path = out_dir / "manifest.json"
+    if not manifest_path.exists():
+        return
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    items: list[dict] = manifest.get("items", [])
+    for i, item in enumerate(items):
+        if item.get("slug") == bundle.slug:
+            items[i] = asdict(bundle)
+            break
+    else:
+        items.append(asdict(bundle))
+    manifest["items"] = items
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description="Generate brand-consistent header images for blog titles.")
-    parser.add_argument("--titles", type=Path, required=True, help="Path to newline-separated blog titles")
+    parser.add_argument("--titles", type=Path, default=None, help="Path to newline-separated blog titles (batch mode)")
     parser.add_argument("--out", type=Path, default=Path("output"), help="Output directory")
     parser.add_argument("--brand", type=Path, default=Path("brand_config.json"), help="Brand config JSON file")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="OpenAI image model")
     parser.add_argument("--size", default=DEFAULT_SIZE, help="Image size, e.g. 1536x1024")
     parser.add_argument("--quality", default=DEFAULT_QUALITY, help="Image quality")
     parser.add_argument("--format", default=DEFAULT_FORMAT, help="Output format: png, jpeg, webp")
+    parser.add_argument("--mock", action="store_true", help="Skip API calls and write placeholder images")
+    parser.add_argument("--single-title", dest="single_title", default=None, help="Regenerate one title by exact name")
+    parser.add_argument("--extra-prompt", dest="extra_prompt", default=None, help="Additional instructions appended to the prompt (single-title mode only)")
     args = parser.parse_args()
+
+    if not args.single_title and not args.titles:
+        parser.error("--titles is required unless --single-title is given")
 
     if load_dotenv is not None:
         load_dotenv()
 
-    titles = load_titles(args.titles)
     brand = load_brand_config(args.brand)
-
     args.out.mkdir(parents=True, exist_ok=True)
 
-    if OpenAI is None:
-        raise RuntimeError("openai package is not installed. Run: pip install -r requirements.txt")
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY is missing. Put it in your environment or .env file.")
-    openai_client = OpenAI(api_key=api_key)
+    if args.mock:
+        openai_client = None
+    else:
+        if OpenAI is None:
+            raise RuntimeError("openai package is not installed. Run: pip install -r requirements.txt")
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise RuntimeError("OPENAI_API_KEY is missing. Put it in your environment or .env file.")
+        openai_client = OpenAI(api_key=api_key)
 
+    # single-title (regenerate) mode
+    if args.single_title:
+        bundle = build_prompt(args.single_title, brand, openai_client)
+        if args.extra_prompt:
+            bundle.prompt = bundle.prompt + f"\n\nUser refinement: {args.extra_prompt}"
+        out_path = args.out / bundle.filename
+        logging.info("Regenerating: %s -> %s", bundle.title, out_path.name)
+        if args.mock:
+            _write_placeholder(out_path)
+        else:
+            generate_with_openai(bundle, out_path, openai_client, args.model, args.size, args.quality, args.format)
+        _patch_manifest(args.out, bundle)
+        existing = sorted(p for p in args.out.iterdir() if p.suffix in {".png", ".jpeg", ".webp"})
+        create_contact_sheet(existing, args.out / "contact_sheet.jpg")
+        logging.info("Done.")
+        return
+
+    # Batch mode
+    titles = load_titles(args.titles)
     bundles: list[PromptBundle] = [build_prompt(title, brand, openai_client) for title in titles]
     image_paths: list[Path] = []
 
     for idx, bundle in enumerate(bundles, start=1):
         out_path = args.out / bundle.filename
         logging.info("[%d/%d] %s -> %s", idx, len(bundles), bundle.title, out_path.name)
-
-        generate_with_openai(bundle, out_path, openai_client, args.model, args.size, args.quality, args.format)
-
+        if args.mock:
+            _write_placeholder(out_path)
+        else:
+            generate_with_openai(bundle, out_path, openai_client, args.model, args.size, args.quality, args.format)
         image_paths.append(out_path)
 
     manifest = {

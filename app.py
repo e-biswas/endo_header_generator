@@ -96,3 +96,41 @@ if manifest_path.exists():
             if image_path.exists():
                 st.image(str(image_path), width='stretch')
             st.caption(f"Category: {item['category']} · Angle: {item['visual_angle']}")
+            with st.expander("Refine this image"):
+                extra = st.text_area(
+                    "Additional instructions",
+                    key=f"extra_{idx}",
+                    placeholder="e.g. warmer tones, outdoor setting, more negative space…",
+                )
+                rcol1, rcol2 = st.columns(2)
+                with rcol1:
+                    regen = st.button("↻ Regenerate", key=f"regen_{idx}", use_container_width=True)
+                with rcol2:
+                    regen_extra = st.button("↻ With changes", key=f"regen_extra_{idx}", use_container_width=True, disabled=not extra)
+                if regen or regen_extra:
+                    regen_cmd = [
+                        sys.executable, str(ROOT / "generate_headers.py"),
+                        "--single-title", item["title"],
+                        "--out", str(OUTPUT_DIR),
+                        "--brand", str(ROOT / "brand_config.json"),
+                        "--model", model,
+                        "--quality", quality,
+                        "--size", size,
+                    ]
+                    if mock_mode:
+                        regen_cmd.append("--mock")
+                    if regen_extra and extra:
+                        regen_cmd += ["--extra-prompt", extra]
+                    regen_env = os.environ.copy()
+                    if api_key_input:
+                        regen_env["OPENAI_API_KEY"] = api_key_input
+                    with st.status("Regenerating…", expanded=True) as regen_status:
+                        regen_result = subprocess.run(
+                            regen_cmd, capture_output=True, text=True, cwd=str(ROOT), env=regen_env
+                        )
+                        st.code(regen_result.stderr or "", language="bash")
+                        if regen_result.returncode != 0:
+                            regen_status.update(label="Failed", state="error")
+                        else:
+                            regen_status.update(label="Done", state="complete")
+                    st.rerun()
