@@ -1,27 +1,29 @@
 # Endo Health Blog Header Generator
 
-A submission for the Endo Health AI Solutions Engineer challenge. The task: produce a consistent series of 10 blog header images that actually look like they belong together.
+My submission for the Endo Health AI Solutions Engineer challenge.
 
-## The core idea
+## The problem
 
-The tricky part of this challenge isn't generating one good image — it's getting ten images that share a visual identity while each illustrating a different topic. A naive approach (10 independent prompts) produces 10 unrelated results. So instead of writing prompts from scratch, I built a small brand system that every prompt draws from: a shared style anchor, a fixed palette, layout rules, and per-category visual directions. The prompt for each title is assembled programmatically from those shared components.
+Generating one decent image is easy. Getting ten images that actually look like a series: same mood, same palette, different topics is the harder part. Firing ten independent prompts at an image model gives you ten unrelated results. So I built a small brand system that every prompt draws from: a shared style anchor, a fixed palette, layout rules, and per-category visual directions. Each prompt is assembled programmatically from those shared pieces rather than written from scratch per title.
 
-The pipeline:
+## How it works
 
-1. Read blog titles from a text file
-2. Map each title to a visual category based on keywords
-3. Assemble a structured prompt from the brand config + category angle
-4. Call the OpenAI Images API once per title
-5. Save all images, the full prompts, and a contact sheet for review
-6. Write a manifest so every output is traceable back to its exact prompt
+1. Blog titles are read from a text file
+2. Each title gets classified into a visual category via a `gpt-4o-mini` call
+3. A structured prompt is assembled from the brand config + that category's visual angle
+4. The OpenAI Images API generates one image per title
+5. Everything, images, full prompts, category, visual angle is saved to a JSON manifest so every output is traceable
+6. A contact sheet is generated for a quick side-by-side review
+
+The Streamlit app wraps the same script and adds per-image regeneration and a custom-prompt refinement flow.
 
 ## Files
 
-- `generate_headers.py` – CLI generator
-- `app.py` – small Streamlit UI
-- `brand_config.json` – reusable brand constraints
-- `titles_endo_sample.txt` – sample list of 10 Endo-App blog titles
-- `output/` – generated images and manifest
+- `generate_headers.py` - CLI generator
+- `app.py` - Streamlit UI
+- `brand_config.json` - shared brand constraints every prompt draws from
+- `titles_endo.txt` - the 10 blog titles used for this submission
+- `output/` - generated images, contact sheet, and manifest
 
 ## Running it
 
@@ -30,13 +32,18 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 export OPENAI_API_KEY=your_key_here
+
+# generate all titles
 python generate_headers.py --titles titles_endo.txt --out output
-```
 
-**Mock mode** (no API call, useful for checking layout and flow):
-
-```bash
+# mock mode -- no API calls, writes placeholder images
 python generate_headers.py --titles titles_endo.txt --out output --mock
+
+# regenerate a single image
+python generate_headers.py --single-title "Your Title" --out output
+
+# regenerate with additional instructions
+python generate_headers.py --single-title "Your Title" --out output --extra-prompt "warmer tones, more negative space"
 ```
 
 **Streamlit app:**
@@ -47,20 +54,16 @@ streamlit run app.py
 
 Live: [eh-header.streamlit.app](https://eh-header.streamlit.app/)
 
-## Known limitations
+## Personal Notes
 
-This is a working prototype, not a production system. A few honest caveats:
+**Consistency is entirely prompt-driven.** There's no technical mechanism forcing the model to match prior outputs. The visual coherence lives or dies on how specific the style anchor is. OpenAI's image API doesn't support persistent seeds or style references across calls.
 
-**Consistency is prompt-driven, not model-driven.** There's no technical mechanism that forces the model to match previous outputs — the visual coherence depends entirely on the style anchor being specific enough. OpenAI's image API doesn't support style references or seeds that persist across calls, so two runs on the same title can look different.
+**Category detection is a chat completion.** Each title goes through a `gpt-4o-mini` call before the image prompt is built. It handles varied phrasing well and falls back to `general` if anything goes wrong, but it does add a call per title.
 
-**Category detection uses a chat completion.** Each title is classified via a `gpt-4o-mini` call before the image prompt is built. This handles any language and phrasing correctly, but it adds a small extra API call per title and introduces a potential failure point — the code falls back to the "general" category if the response is malformed or the call fails.
+**The brand palette is inferred.** I derived it from Endo Health's public site reasonable approximation, but not from an official brand guide.
 
-**The brand palette is inferred, not sourced.** I derived the color palette from Endo Health's public web presence. It's a reasonable approximation, but without access to an official brand guide, it's a guess.
+**No retry logic.** A mid-batch API failure stops the run. Worth adding checkpointing if this ever needed to run unattended at scale.
 
-**No feedback loop.** The pipeline is one-shot. If a generated image is off-brand, the only option is to manually re-run that title. In a real workflow you'd want some kind of review step — even a basic visual similarity check against a reference image.
+**Negative prompts are plain text.** The API doesn't have a dedicated negative prompt field, so avoidance rules go into the main prompt as natural language which is less reliable than true negative conditioning.
 
-**No retry logic.** If the API returns an error halfway through a batch, the run fails and you lose partial progress. A real pipeline would checkpoint each image as it's saved.
-
-**The "negative prompt" is just appended text.** OpenAI's image API doesn't have a dedicated negative prompt parameter. The avoidance rules are included in the main prompt as natural language, which is less reliable than true negative conditioning.
-
-**Single output size.** Images are generated at 1536×1024 only. A real blog CMS would need multiple crops (mobile, social sharing, og:image, etc.).
+**Fixed output size.** Images are 1536x1024 only. A real CMS would need multiple crops for mobile, social, og:image, etc.

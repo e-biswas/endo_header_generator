@@ -1,14 +1,13 @@
-"""
-Generate a consistent series of blog header images for Endo Health.
+"""A CLI script for the Endo Health header challenge.
 
-Features:
-- Reads blog titles from a text file
-- Builds a persistent brand-aware prompt scaffold
-- Creates one image per title using OpenAI Images API
-- Saves prompts, images, and a JSON manifest for reproducibility
+Runs in two modes:
+  batch        reads a list of titles, generates one image each, writes a manifest
+  single-title regenerates one image by title, optionally with extra instructions
 
 Usage:
-    python generate_headers.py --titles titles_endo_sample.txt --out output
+    python generate_headers.py --titles titles_endo.txt --out output
+    python generate_headers.py --single-title "My Title" --out output --extra-prompt "warmer tones"
+    python generate_headers.py --titles titles_endo.txt --out output --mock
 """
 
 from __future__ import annotations
